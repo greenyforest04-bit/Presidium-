@@ -111,11 +111,21 @@ def test_concurrent_unique_registration_and_persistent_rate_limits(live):
     assert winner['user_id'] == '@'+username+':presidium.local'
     winning_index=next(i for i,r in enumerate(results) if r.status_code==200)
     assert client.post('/v1/auth/login',json={'username':username,'password':password+str(winning_index)}).status_code==200
-    for _ in range(9):
+    # Wrong passwords never disclose credential or account details: the first
+    # attempt is a generic 403 (the same reply a non-existent login gets), and
+    # further attempts escalate to 429 once a limit engages. The homeserver
+    # enforces its own failed-login limit that is tighter than the gateway's, so
+    # both 403 and 429 are expected rather than a fixed 403 count.
+    statuses = []
+    for _ in range(10):
         response = client.post('/v1/auth/login', json={'username': username, 'password': password+str(1-winning_index)})
-        assert response.status_code == 403
         assert 'incorrect-password' not in response.text
-    assert client.post('/v1/auth/login', json={'username': username, 'password': password}).status_code == 429
+        assert response.status_code in (403, 429)
+        statuses.append(response.status_code)
+    assert statuses[0] == 403 and 429 in statuses, statuses
+    # A never-registered login is indistinguishable from a wrong password.
+    ghost = client.post('/v1/auth/login', json={'username': 'auth_ghost_'+uuid.uuid4().hex[:12], 'password': uuid.uuid4().hex})
+    assert ghost.status_code == 403 and 'incorrect-password' not in ghost.text
     # The limit is persisted, not reset by constructing another application client.
     client.restart()
     assert client.post('/v1/auth/login', json={'username': username, 'password': password}).status_code == 429
