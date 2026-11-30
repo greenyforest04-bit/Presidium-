@@ -22,3 +22,12 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# One-off debug / capture scripts (not shipped)
+debug-*.js
+debug-*.cjs
+diagnose-*.cjs
+inspect-*.cjs
+inspect-*.js
+matrix-debug.*
+real-browser-check.*

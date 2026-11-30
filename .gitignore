@@ -5,3 +5,9 @@ presidium-argon-68/
 .env.*
 !.env.example
 presidium/web/artifacts/
+
+# Local scratch / one-off debug artifacts (not shipped)
+tool-results/
+matrix_raw_event.json
+download/
+scripts/push_to_github.py

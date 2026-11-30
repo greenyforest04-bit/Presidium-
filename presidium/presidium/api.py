@@ -19,20 +19,6 @@ app = FastAPI(title="Presidium API", version="0.2.0")
 bearer = HTTPBearer(auto_error=False)
 
 
-class RegisterRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    username: str = Field(min_length=3, max_length=64, pattern=r"^[a-z0-9._=-]+$")
-    password: str = Field(min_length=8, max_length=256)
-    display_name: str = Field(default="", max_length=128)
-
-
-class LoginRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    username: str = Field(min_length=1, max_length=255)
-    password: str = Field(min_length=1, max_length=256)
-    device_id: str | None = Field(default=None, min_length=1, max_length=255)
-
-
 class ConversationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     recipient: str = Field(pattern=r"^@[^:]+:.+$", max_length=255)
@@ -153,4 +139,4 @@ async def billing_webhook(request: Request):
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run("presidium.api:app", host="0.0.0.0", port=8000)
+    uvicorn.run("presidium.api:app", host="127.0.0.1", port=8000)
