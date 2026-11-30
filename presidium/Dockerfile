@@ -33,17 +33,6 @@ FROM python:3.12-slim@sha256:a6e34c598f2467ed0e9a8d349809fcd8b5c603269512df273a0
 
 WORKDIR /app
 
-# Install runtime system dependencies for PySide6
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libegl1 \
-    libgl1 \
-    libglib2.0-0 \
-    libxkbcommon0 \
-    libdbus-1-3 \
-    libfontconfig1 \
-    libfreetype6 \
-    && rm -rf /var/lib/apt/lists/*
-
 # Copy installed packages from builder
 COPY --from=builder /usr/local/lib/python3.12/site-packages /usr/local/lib/python3.12/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
@@ -64,9 +53,8 @@ ENV PRESIDIUM_DATA_DIR=/data/presidium
 ENV PRESIDIUM_PRODUCT_DATA_DIR=/data/presidium/product
 ENV PYTHONUNBUFFERED=1
 
-# Expose P2P port
-EXPOSE 8000 9478/udp 9478/tcp
+# Expose API port
+EXPOSE 8000
 
-# Compose supplies a readiness check for the API service.
-# CMD lets the API service override the desktop default.
-CMD ["python", "-m", "presidium.main"]
+# Matrix gateway (FastAPI). Encryption/decryption stays on clients.
+CMD ["uvicorn", "presidium.api:app", "--host", "0.0.0.0", "--port", "8000"]

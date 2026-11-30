@@ -90,5 +90,5 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t presidium:test presidium
-      - name: Verify runtime imports and default command override
-        run: docker run --rm -e QT_QPA_PLATFORM=offscreen presidium:test python -c "import presidium.api; import presidium.ui.app; print('OK')"
+      - name: Verify runtime imports
+        run: docker run --rm presidium:test python -c "import presidium.api; print('OK')"
