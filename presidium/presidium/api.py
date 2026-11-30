@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -14,8 +15,19 @@ from presidium.core.messaging.matrix_transport import (
     MatrixTransport,
     MatrixTransportConfig,
 )
+from presidium.features import gateway
 
-app = FastAPI(title="Presidium API", version="0.2.0")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await gateway.startup()
+    try:
+        yield
+    finally:
+        await gateway.shutdown()
+
+
+app = FastAPI(title="Presidium API", version="0.2.0", lifespan=lifespan)
 bearer = HTTPBearer(auto_error=False)
 
 
