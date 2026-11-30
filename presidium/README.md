@@ -194,12 +194,13 @@ isolated Tuwunel + API), and `docker` (image build + import smoke test).
 
 ## Status
 
-Phase 1 (persistent local stack, restart verification) is complete. Under active
-work: functional testing of auth, messenger, social and marketplace, and the mypy
-baseline. Not yet enabled: network file attachments, voice/video messages,
-message editing, and cross-device key recovery/verification. Local Capsule notes
-and some feed actions remain device-local; cloud AI requires a server provider
-and real payments are not wired. See [PRESIDIUM_DEV_STATE.md](../PRESIDIUM_DEV_STATE.md)
+Phase 1 (persistent local stack, restart verification) is complete and the
+backend type baseline is clean (`mypy presidium` passes, enforced in CI). Under
+active work: functional testing of auth, messenger, social and marketplace. Not
+yet enabled: network file attachments, voice/video messages, message editing,
+and cross-device key recovery/verification. Local Capsule notes and some feed
+actions remain device-local; cloud AI requires a server provider and real
+payments are not wired. See [PRESIDIUM_DEV_STATE.md](../PRESIDIUM_DEV_STATE.md)
 and [AUTH_IMPLEMENTATION.md](../AUTH_IMPLEMENTATION.md) for current state.
 
 ## History

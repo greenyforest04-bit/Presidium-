@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote
 import uuid
 import aiohttp
@@ -150,10 +150,10 @@ class MatrixTransport(MessagingTransport):
         payload = self.build_dm_creation_payload(
             local_user_id=participants[0], remote_user_id=participants[1], room_name=title
         )
-        return await self.request("POST", "createRoom", payload)
+        return cast(dict[str, Any], await self.request("POST", "createRoom", payload))
 
     async def create_group(self, *, members: list[str], title: str) -> dict[str, Any]:
-        return await self.request(
+        result: dict[str, Any] = await self.request(
             "POST",
             "createRoom",
             {
@@ -173,6 +173,7 @@ class MatrixTransport(MessagingTransport):
                 ],
             },
         )
+        return result
 
     def subscribe_conversation(self, conversation_id: str) -> None:
         raise NotImplementedError("Use sync() or a client SDK to receive room updates.")
@@ -182,7 +183,7 @@ class MatrixTransport(MessagingTransport):
     ) -> None:
         # The endpoint returns an array, rather than the usual Matrix object.
         state = await self.request("GET", f"rooms/{quote(room_id, safe='')}/state")
-        encryption = next(
+        encryption: dict[str, Any] = next(
             (e for e in state if e["type"] == "m.room.encryption" and e.get("state_key") == ""), {}
         )
         members = {
@@ -223,11 +224,12 @@ class MatrixTransport(MessagingTransport):
         )
         if state.get("algorithm") != self.config.encryption_algorithm:
             raise ValueError("Room encryption is not enabled.")
-        return await self.request(
+        result: dict[str, Any] = await self.request(
             "PUT",
             f"rooms/{quote(conversation_id, safe='')}/send/m.room.encrypted/{uuid.uuid4().hex}",
             body,
         )
+        return result
 
     def edit_message(self, event_id: str, new_body: str) -> dict[str, Any]:
         raise NotImplementedError(
@@ -235,11 +237,12 @@ class MatrixTransport(MessagingTransport):
         )
 
     async def delete_message(self, event_id: str, *, conversation_id: str) -> dict[str, Any]:
-        return await self.request(
+        result: dict[str, Any] = await self.request(
             "PUT",
             f"rooms/{quote(conversation_id, safe='')}/redact/{quote(event_id, safe='')}/{uuid.uuid4().hex}",
             {},
         )
+        return result
 
     def send_reaction(self, event_id: str, emoji: str) -> dict[str, Any]:
         raise NotImplementedError(
@@ -250,29 +253,31 @@ class MatrixTransport(MessagingTransport):
         raise NotImplementedError("Encrypt and upload attachments with the client SDK.")
 
     async def mark_read(self, conversation_id: str, event_id: str) -> dict[str, Any]:
-        return await self.request(
+        result: dict[str, Any] = await self.request(
             "POST",
             f"rooms/{quote(conversation_id, safe='')}/read_markers",
             {"m.fully_read": event_id, "m.read": event_id},
         )
+        return result
 
     async def set_typing(self, conversation_id: str, is_typing: bool) -> dict[str, Any]:
         identity = await self.request("GET", "account/whoami")
-        return await self.request(
+        result: dict[str, Any] = await self.request(
             "PUT",
             f"rooms/{quote(conversation_id, safe='')}/typing/{quote(identity['user_id'], safe='')}",
             {"typing": is_typing, "timeout": 1000},
         )
+        return result
 
     async def get_history(self, conversation_id: str, limit: int = 50) -> list[dict[str, Any]]:
         result = await self.request(
             "GET",
             f"rooms/{quote(conversation_id, safe='')}/messages?dir=b&limit={max(1, min(limit, 100))}",
         )
-        return result.get("chunk", [])
+        return cast(list[dict[str, Any]], result.get("chunk", []))
 
     async def sync(self) -> dict[str, Any]:
-        return await self.request("GET", "sync?timeout=0")
+        return cast(dict[str, Any], await self.request("GET", "sync?timeout=0"))
 
     def build_dm_creation_payload(
         self,

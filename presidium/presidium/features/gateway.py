@@ -17,6 +17,7 @@ import json
 import logging
 import os
 from pathlib import Path
+from typing import cast
 
 from fastapi import HTTPException, Request, Response
 
@@ -124,7 +125,7 @@ class _Worker:
         line = await asyncio.wait_for(self.process.stdout.readline(), timeout=_RUNTIME_TIMEOUT)
         if not line:
             raise ConnectionError("argon worker closed the connection")
-        return json.loads(line)
+        return cast(dict, json.loads(line))
 
     async def close(self) -> None:
         self._stderr.cancel()
