@@ -1,0 +1,88 @@
+# Presidium — production stack for a single free always-on VM.
+#
+#   cp deploy/.env.production.example deploy/.env.production   # then edit values
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.production up -d --build
+#
+# Services: caddy (HTTPS terminator, only public port) -> app (Next.js :5173 +
+# FastAPI :8000 in one container) -> tuwunel (Matrix homeserver, internal only).
+# All three share this file's network; only caddy publishes host ports.
+#
+# Data lives in named volumes (tuwunel_data, product_data) so it survives
+# `docker compose down` / container recreation. Use `down -v` ONLY to wipe.
+
+name: presidium
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      PRESIDIUM_DOMAIN: ${PRESIDIUM_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    networks: [presidium]
+
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: presidium-app:latest
+    restart: unless-stopped
+    environment:
+      # Browser-facing origin (HTTPS). The Next.js proxy forwards /_matrix and
+      # /api server-side to the services below.
+      PRESIDIUM_MATRIX_PROXY_URL: http://tuwunel:8008
+      PRESIDIUM_API_PROXY_URL: http://127.0.0.1:8000
+      PRESIDIUM_PUBLIC_ORIGIN: https://${PRESIDIUM_DOMAIN}
+      PRESIDIUM_MATRIX_SERVER_NAME: ${PRESIDIUM_MATRIX_SERVER_NAME}
+      PRESIDIUM_PRODUCT_DATA_DIR: /data/presidium/product
+      PRESIDIUM_LOG_LEVEL: INFO
+      COMMISSIONKA_SANDBOX_ORDERS: ${COMMISSIONKA_SANDBOX_ORDERS:-0}
+      COMMISSIONKA_VAT_MODE: ${COMMISSIONKA_VAT_MODE:-none}
+      COMMISSIONKA_DELIVERY_KOPECKS: ${COMMISSIONKA_DELIVERY_KOPECKS:-0}
+      COMMISSIONKA_PAYMENT_OPERATOR_KOPECKS: ${COMMISSIONKA_PAYMENT_OPERATOR_KOPECKS:-0}
+      PRESIDIUM_MODERATOR_IDS: ${PRESIDIUM_MODERATOR_IDS:-}
+      PRESIDIUM_BILLING_WEBHOOK_SECRET: ${PRESIDIUM_BILLING_WEBHOOK_SECRET:-}
+      CAPSULE_AGENT_URL: ${CAPSULE_AGENT_URL:-}
+      CAPSULE_AGENT_TOKEN: ${CAPSULE_AGENT_TOKEN:-}
+    volumes:
+      - product_data:/data/presidium/product
+    depends_on:
+      tuwunel:
+        condition: service_healthy
+    networks: [presidium]
+
+  tuwunel:
+    image: ghcr.io/matrix-construct/tuwunel@sha256:678b7f5350e06a41614444497c587da9dddf66767e4068a27480402f3c1367d0
+    restart: unless-stopped
+    # Internal only — never published. Reached via the app's server-side proxy.
+    command: ["-c", "/etc/tuwunel/tuwunel.toml"]
+    volumes:
+      # Reuse the maintained homeserver config. Set `server_name` there to
+      # PRESIDIUM_MATRIX_SERVER_NAME BEFORE first start (it cannot change after
+      # the database is initialised).
+      - ../docker/tuwunel/tuwunel.toml:/etc/tuwunel/tuwunel.toml:ro
+      - tuwunel_data:/var/lib/tuwunel
+    healthcheck:
+      test: ["CMD", "tuwunel", "-c", "/etc/tuwunel/tuwunel.toml", "--health-check"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+    networks: [presidium]
+
+volumes:
+  tuwunel_data:
+  product_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  presidium:
+    driver: bridge

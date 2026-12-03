@@ -1,0 +1,20 @@
+# Single-origin reverse proxy. The app already serves both the Next.js UI and
+# the /_matrix + /api proxies, so Caddy only terminates TLS and forwards.
+# Automatic HTTPS via Let's Encrypt (needs ports 80/443 reachable + a DNS A/AAAA
+# record for {PRESIDIUM_DOMAIN} pointing at this VM).
+{$PRESIDIUM_DOMAIN} {
+	encode zstd gzip
+
+	# Matrix / API bodies (media uploads) can be large.
+	request_body {
+		max_size 32MB
+	}
+
+	reverse_proxy app:5173 {
+		# Long-poll sync uses server-sent-ish long requests; give them room.
+		transport http {
+			read_timeout 120s
+			write_timeout 120s
+		}
+	}
+}
