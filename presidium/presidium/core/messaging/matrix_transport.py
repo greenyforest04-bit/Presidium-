@@ -54,20 +54,8 @@ class MessagingTransport(ABC):
         """Send a message to a conversation."""
 
     @abstractmethod
-    def edit_message(self, event_id: str, new_body: str) -> dict[str, Any]:
-        """Edit an existing message."""
-
-    @abstractmethod
     async def delete_message(self, event_id: str, *, conversation_id: str) -> dict[str, Any]:
         """Delete a message."""
-
-    @abstractmethod
-    def send_reaction(self, event_id: str, emoji: str) -> dict[str, Any]:
-        """Send an emoji reaction."""
-
-    @abstractmethod
-    def send_file(self, conversation_id: str, file_path: str, **kwargs: Any) -> dict[str, Any]:
-        """Send a file attachment."""
 
     @abstractmethod
     async def create_conversation(self, *, participants: list[str], title: str = "") -> dict[str, Any]:
@@ -76,10 +64,6 @@ class MessagingTransport(ABC):
     @abstractmethod
     async def create_group(self, *, members: list[str], title: str) -> dict[str, Any]:
         """Create a group conversation."""
-
-    @abstractmethod
-    def subscribe_conversation(self, conversation_id: str) -> None:
-        """Subscribe to conversation updates."""
 
     @abstractmethod
     async def mark_read(self, conversation_id: str, event_id: str) -> dict[str, Any]:
@@ -175,9 +159,6 @@ class MatrixTransport(MessagingTransport):
         )
         return result
 
-    def subscribe_conversation(self, conversation_id: str) -> None:
-        raise NotImplementedError("Use sync() or a client SDK to receive room updates.")
-
     async def assert_direct_conversation(
         self, room_id: str, local_user: str, recipient: str
     ) -> None:
@@ -231,11 +212,6 @@ class MatrixTransport(MessagingTransport):
         )
         return result
 
-    def edit_message(self, event_id: str, new_body: str) -> dict[str, Any]:
-        raise NotImplementedError(
-            "Encrypt edits on the client and submit them with send_message()."
-        )
-
     async def delete_message(self, event_id: str, *, conversation_id: str) -> dict[str, Any]:
         result: dict[str, Any] = await self.request(
             "PUT",
@@ -243,14 +219,6 @@ class MatrixTransport(MessagingTransport):
             {},
         )
         return result
-
-    def send_reaction(self, event_id: str, emoji: str) -> dict[str, Any]:
-        raise NotImplementedError(
-            "Encrypt reactions on the client and submit them with send_message()."
-        )
-
-    def send_file(self, conversation_id: str, file_path: str, **kwargs: Any) -> dict[str, Any]:
-        raise NotImplementedError("Encrypt and upload attachments with the client SDK.")
 
     async def mark_read(self, conversation_id: str, event_id: str) -> dict[str, Any]:
         result: dict[str, Any] = await self.request(

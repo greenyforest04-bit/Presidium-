@@ -1,6 +1,37 @@
 import * as sdk from 'matrix-js-sdk'
 
-import type { MessageEvent, MessagingTransport, UserSearchResult } from './MessagingTransport'
+import type { MessageAttachment, MessageEvent, MessagingTransport, UserSearchResult } from './MessagingTransport'
+import type { RoomMessageEventContent } from 'matrix-js-sdk/lib/@types/events'
+
+function mediaAttachment(content: Record<string, unknown>): MessageAttachment | undefined {
+  const file = content.file as MessageAttachment['file'] | undefined
+  if (!file || typeof file.url !== 'string' || typeof file.key !== 'object') return undefined
+  const info = (content.info ?? {}) as Record<string, unknown>
+  const name = typeof content.body === 'string' ? content.body
+    : typeof content.filename === 'string' ? content.filename : 'file'
+  const attachment: MessageAttachment = {
+    file,
+    name,
+    mime: typeof info.mimetype === 'string' ? info.mimetype : 'application/octet-stream',
+    size: typeof info.size === 'number' ? info.size : 0,
+  }
+  const audio = content['org.matrix.msc1767.audio'] as Record<string, unknown> | undefined
+  if (content['org.matrix.msc3245.voice'] && typeof audio?.duration === 'number' &&
+      Array.isArray(audio.waveform) && audio.waveform.every((value) => typeof value === 'number')) {
+    attachment.voice = { duration: audio.duration, waveform: audio.waveform as number[] }
+  }
+  if (content['org.presidium.video_message'] && typeof info.duration === 'number' &&
+      typeof info.w === 'number' && typeof info.h === 'number') {
+    attachment.video = { duration: info.duration, width: info.w, height: info.h }
+  }
+  return attachment
+}
+
+export interface MediaUploadOptions {
+  type?: string
+  onProgress?: (progress: { loaded: number; total: number }) => void
+  abortController?: AbortController
+}
 
 export interface MatrixSession {
   userId: string
@@ -195,9 +226,16 @@ export class MatrixTransport implements MessagingTransport {
   private async rememberDirectRoom(userId: string, roomId: string): Promise<void> {
     const client = this.requireClient()
     const direct = client.getAccountData(sdk.EventType.Direct)?.getContent() ?? {}
-    await client.setAccountData(sdk.EventType.Direct, {
-      ...direct, [userId]: [...new Set([...(direct[userId] ?? []), roomId])],
+    const content = {...direct, [userId]: [...new Set([...(direct[userId] ?? []), roomId])]}
+    // setAccountData() resolves only on the /sync echo (client.js awaits the
+    // AccountData event with no timeout), which stalls for a full long-poll.
+    // Write locally exactly like the sync handler does instead.
+    await client.setAccountDataRaw(sdk.EventType.Direct, content)
+    const event = new sdk.MatrixEvent({
+      type: sdk.EventType.Direct, content, event_id: undefined, sender: client.getUserId()!,
     })
+    client.store.storeAccountDataEvents([event])
+    client.emit(sdk.ClientEvent.AccountData, event)
   }
 
   async createDirectConversation(userId: string): Promise<string> {
@@ -309,13 +347,41 @@ export class MatrixTransport implements MessagingTransport {
     await this.assertGroupConversation(roomId)
   }
 
-  async sendGroupMessage(roomId:string,body:string):Promise<string> {
+  async sendGroupMessage(roomId:string,body:string,replyTo?:string):Promise<string> {
     const client=this.requireClient()
     await this.assertGroupConversation(roomId)
     if (!client.getCrypto() || !await client.getCrypto()!.isEncryptionEnabledInRoom(roomId)) {
       throw new Error('Шифрование группы ещё не готово. Повторите отправку.')
     }
-    return (await client.sendMessage(roomId,{msgtype:sdk.MsgType.Text,body})).event_id
+    const content: RoomMessageEventContent = replyTo
+      ? {msgtype:sdk.MsgType.Text,body,'m.relates_to':{'m.in_reply_to':{event_id:replyTo}}}
+      : {msgtype:sdk.MsgType.Text,body}
+    return (await client.sendMessage(roomId,content)).event_id
+  }
+
+  async uploadMedia(data: XMLHttpRequestBodyInit, options: MediaUploadOptions = {}): Promise<string> {
+    const response = await this.requireClient().uploadContent(data, {
+      type: options.type, includeFilename: false,
+      progressHandler: options.onProgress, abortController: options.abortController,
+    })
+    return response.content_uri
+  }
+
+  async sendEncryptedMedia(
+    roomId: string, content: RoomMessageEventContent, kind: 'chat' | 'group', recipient?: string,
+  ): Promise<string> {
+    const client = this.requireClient()
+    if (kind === 'chat') {
+      if (!recipient) throw new Error('A recipient is required for a private message.')
+      await this.assertDirectConversation(roomId, recipient)
+    } else {
+      await this.assertGroupConversation(roomId)
+    }
+    const crypto = client.getCrypto()
+    if (!crypto || !await crypto.isEncryptionEnabledInRoom(roomId)) {
+      throw new Error('Encryption is not ready. Message was not sent.')
+    }
+    return (await client.sendMessage(roomId, content)).event_id
   }
 
   async searchUsers(term: string): Promise<UserSearchResult[]> {
@@ -339,7 +405,7 @@ export class MatrixTransport implements MessagingTransport {
     return results
   }
 
-  async sendTextMessage(roomId: string, body: string, recipient?: string): Promise<string> {
+  async sendTextMessage(roomId: string, body: string, recipient?: string, replyTo?: string): Promise<string> {
     const client = this.requireClient()
     if (!recipient) throw new Error('A recipient is required for a private message.')
     await this.assertDirectConversation(roomId, recipient)
@@ -347,12 +413,52 @@ export class MatrixTransport implements MessagingTransport {
     if (!crypto || !await crypto.isEncryptionEnabledInRoom(roomId)) {
       throw new Error('Encryption is not ready. Message was not sent.')
     }
-    const event = await client.sendMessage(roomId, {
-      msgtype: sdk.MsgType.Text,
-      body,
-    })
+    const content: RoomMessageEventContent = replyTo
+      ? { msgtype: sdk.MsgType.Text, body, 'm.relates_to': { 'm.in_reply_to': { event_id: replyTo } } }
+      : { msgtype: sdk.MsgType.Text, body }
+    const event = await client.sendMessage(roomId, content)
 
     return event.event_id
+  }
+
+  async editTextMessage(roomId: string, eventId: string, body: string, revision: string): Promise<string> {
+    const client = this.requireClient()
+    const room = client.getRoom(roomId)
+    const target = room?.findEventById(eventId)
+    if (!room || !target || target.getType() !== 'm.room.message' || target.isRedacted()) {
+      throw new Error('Сообщение недоступно для изменения.')
+    }
+    if (target.getSender() !== client.getUserId()) {
+      throw new Error('Можно изменять только свои сообщения.')
+    }
+    const current = target.replacingEvent()?.getId() ?? target.replacingEventId() ?? eventId
+    if (current !== revision) {
+      throw new Error('Сообщение уже изменилось. Откройте редактирование заново.')
+    }
+    const text = body.trim()
+    if (!text) throw new Error('Введите новый текст сообщения.')
+    const crypto = client.getCrypto()
+    if (!crypto || !await crypto.isEncryptionEnabledInRoom(roomId)) {
+      throw new Error('Шифрование ещё не готово. Изменение не отправлено.')
+    }
+    const content: RoomMessageEventContent = {
+      msgtype: sdk.MsgType.Text,
+      body: `* ${text}`,
+      'm.new_content': { msgtype: sdk.MsgType.Text, body: text },
+      'm.relates_to': { rel_type: sdk.RelationType.Replace, event_id: eventId },
+    }
+    return (await client.sendMessage(roomId, content)).event_id
+  }
+
+  async deleteTextMessage(roomId: string, eventId: string): Promise<string | undefined> {
+    const client = this.requireClient()
+    const target = client.getRoom(roomId)?.findEventById(eventId)
+    if (target && target.getSender() !== client.getUserId()) {
+      throw new Error('Можно удалять только свои сообщения.')
+    }
+    if (target?.isRedacted()) return eventId
+    const response = await client.redactEvent(roomId, eventId)
+    return response.event_id
   }
 
   subscribeToMessages(roomId: string | null, callback: (event: MessageEvent) => void): () => void {
@@ -373,7 +479,8 @@ export class MatrixTransport implements MessagingTransport {
 
     const emitMessage = (event: sdk.MatrixEvent) => {
       const eventRoomId = event.getRoomId()
-      if ((roomId && eventRoomId !== roomId) || !eventRoomId || event.getType() !== 'm.room.message') {
+      const type = event.getType()
+      if ((roomId && eventRoomId !== roomId) || !eventRoomId || (type !== 'm.room.message' && type !== 'm.room.redaction')) {
         return
       }
 
@@ -390,26 +497,49 @@ export class MatrixTransport implements MessagingTransport {
         return
       }
 
-      const body = event.getContent()?.body
+      const timestamp = event.getTs() ?? Date.now()
+      const sender = event.getSender() ?? 'unknown'
+
+      if (type === 'm.room.redaction') {
+        if (event.isRedacted()) return
+        const target = event.getAssociatedId()
+        if (!target) return
+        emittedEventIds.add(eventId)
+        callback({ roomId: eventRoomId, sender, body: '', eventId, timestamp, redactionTarget: target })
+        return
+      }
+
+      if (event.isRedacted()) return
+
+      const content = event.getContent()
+      const body = content?.body
       if (typeof body !== 'string') {
         return
       }
 
       emittedEventIds.add(eventId)
+      const project = { roomId: eventRoomId, sender, eventId, timestamp }
+      const relation = event.getRelation()
+      if (relation?.rel_type === sdk.RelationType.Replace && typeof relation.event_id === 'string') {
+        const newContent = (content as { 'm.new_content'?: { body?: unknown } })['m.new_content']
+        const editBody = typeof newContent?.body === 'string' ? newContent.body : body
+        callback({ ...project, body: editBody, editTarget: relation.event_id })
+        return
+      }
+      const revision = event.replacingEvent()?.getId() ?? event.replacingEventId()
+      const attachment = mediaAttachment(content as Record<string, unknown>)
       callback({
-        roomId: eventRoomId,
-        sender: event.getSender() ?? 'unknown',
+        ...project,
         body,
-        eventId,
-        timestamp: event.getTs() ?? Date.now(),
+        ...(event.replyEventId ? { replyTo: event.replyEventId } : {}),
+        ...(revision ? { edited: true, editRevision: revision } : {}),
+        ...(attachment ? { attachment } : {}),
       })
     }
 
     const onTimeline = (event: sdk.MatrixEvent) => {
-      if (event.getRoomId() !== roomId) {
-        if (roomId !== null) {
-          return
-        }
+      if (roomId !== null && event.getRoomId() !== roomId) {
+        return
       }
 
       if (event.getType() === 'm.room.encrypted') {
@@ -419,7 +549,7 @@ export class MatrixTransport implements MessagingTransport {
         return
       }
 
-      if (event.getType() !== 'm.room.message') {
+      if (event.getType() !== 'm.room.message' && event.getType() !== 'm.room.redaction') {
         return
       }
 
@@ -459,17 +589,54 @@ export class MatrixTransport implements MessagingTransport {
     await Promise.all(events.filter((event) => event.isEncrypted())
       .map((event) => client.decryptEventIfNeeded(event)))
 
-    return events
-      .filter((event) => event.getType() === 'm.room.message')
-      .filter((event) => !!event.getId() && !event.getId()!.startsWith('~'))
-      .filter((event) => !event.isDecryptionFailure())
-      .map((event) => ({
+    const redactedTargets = new Set<string>()
+    for (const event of events) {
+      if (event.getType() === 'm.room.redaction' && !event.isRedacted()) {
+        const target = event.getAssociatedId()
+        if (target) redactedTargets.add(target)
+      }
+    }
+
+    const messages: MessageEvent[] = []
+    for (const event of events) {
+      const type = event.getType()
+      if (type !== 'm.room.message' && type !== 'm.room.redaction') continue
+      const eventId = event.getId()
+      if (!eventId || eventId.startsWith('~') || event.isDecryptionFailure() || event.isRedacted()) continue
+      if (type === 'm.room.message' && redactedTargets.has(eventId)) continue
+      const timestamp = event.getTs() ?? Date.now()
+      const sender = event.getSender() ?? 'unknown'
+
+      if (type === 'm.room.redaction') {
+        const target = event.getAssociatedId()
+        if (target) messages.push({ roomId, sender, body: '', eventId, timestamp, redactionTarget: target })
+        continue
+      }
+
+      const content = event.getContent()
+      const body = content?.body
+      if (typeof body !== 'string') continue
+      const relation = event.getRelation()
+      if (relation?.rel_type === sdk.RelationType.Replace && typeof relation.event_id === 'string') {
+        const newContent = (content as { 'm.new_content'?: { body?: unknown } })['m.new_content']
+        const editBody = typeof newContent?.body === 'string' ? newContent.body : body
+        messages.push({ roomId, sender, body: editBody, eventId, timestamp, editTarget: relation.event_id })
+        continue
+      }
+      const revision = event.replacingEvent()?.getId() ?? event.replacingEventId()
+      const attachment = mediaAttachment(content as Record<string, unknown>)
+      messages.push({
         roomId,
-        sender: event.getSender() ?? 'unknown',
-        body: event.getContent()?.body ?? '',
-        eventId: event.getId() ?? `${Date.now()}`,
-        timestamp: event.getTs() ?? Date.now(),
-      }))
+        sender,
+        body,
+        eventId,
+        timestamp,
+        ...(event.replyEventId ? { replyTo: event.replyEventId } : {}),
+        ...(revision ? { edited: true, editRevision: revision } : {}),
+        ...(attachment ? { attachment } : {}),
+      })
+    }
+    return messages
   }
 
   async markRead(roomId: string, eventId: string): Promise<void> {
@@ -491,7 +658,9 @@ export class MatrixTransport implements MessagingTransport {
         if (state === sdk.SyncState.Prepared || state === sdk.SyncState.Syncing) { cleanup(); resolve() }
         else if (state === sdk.SyncState.Error) { cleanup(); reject(data?.error ?? new Error('Sync failed.')) }
       }
-      const timer = setTimeout(() => { cleanup(); reject(new Error('Initial sync timed out.')) }, 30_000)
+      // A slow link or a large account can take well over 30s for the first
+      // sync; failing login outright there is worse than a longer bounded wait.
+      const timer = setTimeout(() => { cleanup(); reject(new Error('Initial sync timed out.')) }, 90_000)
       client.on(sdk.ClientEvent.Sync, onSync)
     })
   }

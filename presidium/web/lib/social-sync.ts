@@ -121,7 +121,9 @@ export const socialActionSchema = z.union([
 ]);
 
 export type SocialAction = z.infer<typeof socialActionSchema>;
-export type SocialFeedPage = { posts: FeedPost[]; stories: Story[]; nextCursor: string | null; viewerId: string | null };
+export type SocialComment={id:string;post_id:string;user_id:string;text:string;created_at:number;name:string};
+export type SocialInteractions={comments:SocialComment[];likes:number;liked:boolean};
+export type SocialFeedPage = { posts: FeedPost[]; stories: Story[]; nextCursor: string | null; viewerId: string | null; following?: {id:string;name:string}[] };
 
 export class SocialSyncError extends Error {
  constructor(message: string, public status: number, public code?: string) { super(message); }
@@ -152,6 +154,42 @@ export const socialApi = {
    method: 'POST',
    headers: { 'Content-Type': 'application/json' },
    body: JSON.stringify(action),
+   signal,
+  });
+ },
+ interactions(postId: string, signal?: AbortSignal): Promise<SocialInteractions> {
+  const p = new URLSearchParams({ postId });
+  return socialFetch<SocialInteractions>('/api/interactions?' + p, { cache: 'no-store', signal });
+ },
+ like(postId: string, liked: boolean, signal?: AbortSignal): Promise<{liked: boolean; likes: number}> {
+  return socialFetch('/api/interactions', {
+   method: 'POST',
+   headers: { 'Content-Type': 'application/json' },
+   body: JSON.stringify({ action: 'like', postId, liked }),
+   signal,
+  });
+ },
+ comment(postId: string, id: string, text: string, signal?: AbortSignal): Promise<{id: string}> {
+  return socialFetch('/api/interactions', {
+   method: 'POST',
+   headers: { 'Content-Type': 'application/json' },
+   body: JSON.stringify({ postId, id, text }),
+   signal,
+  });
+ },
+ deleteComment(postId: string, id: string, signal?: AbortSignal): Promise<{deleted: boolean}> {
+  return socialFetch('/api/interactions', {
+   method: 'POST',
+   headers: { 'Content-Type': 'application/json' },
+   body: JSON.stringify({ action: 'deleteComment', postId, id }),
+   signal,
+  });
+ },
+ follow(userId: string, following: boolean, signal?: AbortSignal): Promise<{following: boolean}> {
+  return socialFetch('/api/interactions', {
+   method: 'POST',
+   headers: { 'Content-Type': 'application/json' },
+   body: JSON.stringify({ action: 'follow', targetId: userId, following }),
    signal,
   });
  },

@@ -1,0 +1,117 @@
+/* Design tokens — Phase 2 foundation. Single source of truth for theme values.
+   Existing shadcn variables are re-pointed to these tokens with identical values,
+   so this layer changes nothing visually while making the theme addressable. */
+
+:root,.dark{
+  /* palette · surfaces (dark-first) */
+  --ds-surface-0:#000;
+  --ds-surface-1:#1c1c1e;
+  --ds-surface-2:#202024;
+  --ds-surface-3:#242428;
+  --ds-surface-4:#2b2b2f;
+  --ds-sidebar:#080809;
+  --ds-sidebar-accent:#101c2e;
+
+  /* palette · text */
+  --ds-text-1:#f1f1f4;
+  --ds-text-2:#98989f;
+  --ds-text-3:#6b6b72;
+
+  /* palette · brand & semantic */
+  --ds-brand:#ff132b;
+  --ds-on-brand:#fff;
+  --ds-success:#4ec38a;
+  --ds-warning:#e8b45a;
+  --ds-danger:#ee7373;
+  --ds-info:#5aa9e6;
+
+  /* lines */
+  --ds-border:#232326;
+  --ds-input:#353539;
+  --ds-focus:#ff132b;
+
+  /* glass */
+  --ds-glass-bg:rgba(34,34,39,.72);
+  --ds-glass-border:rgba(255,255,255,.13);
+  --ds-glass-blur:18px;
+
+  /* typography */
+  --ds-font-sans:Arial,Helvetica,sans-serif;
+  --ds-font-mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+  --ds-text-2xs:10px;
+  --ds-text-xs:11px;
+  --ds-text-sm:13px;
+  --ds-text-md:15px;
+  --ds-text-lg:17px;
+  --ds-text-xl:22px;
+  --ds-text-2xl:29px;
+  --ds-text-3xl:34px;
+  --ds-leading-tight:1.2;
+  --ds-leading-normal:1.6;
+  --ds-weight-regular:400;
+  --ds-weight-medium:500;
+  --ds-weight-semibold:600;
+  --ds-weight-bold:700;
+
+  /* spacing · 4px grid */
+  --ds-space-1:4px;
+  --ds-space-2:8px;
+  --ds-space-3:12px;
+  --ds-space-4:16px;
+  --ds-space-5:20px;
+  --ds-space-6:24px;
+  --ds-space-8:32px;
+  --ds-space-10:40px;
+  --ds-space-12:48px;
+  --ds-space-16:64px;
+
+  /* radii */
+  --ds-radius-xs:6px;
+  --ds-radius-sm:9px;
+  --ds-radius-md:12px;
+  --ds-radius-lg:17px;
+  --ds-radius-xl:22px;
+  --ds-radius-pill:999px;
+
+  /* motion */
+  --ds-duration-fast:120ms;
+  --ds-duration-base:200ms;
+  --ds-duration-slow:320ms;
+  --ds-ease-standard:cubic-bezier(.2,0,0,1);
+  --ds-ease-out:cubic-bezier(0,0,.2,1);
+
+  /* layering */
+  --ds-z-sticky:10;
+  --ds-z-overlay:30;
+  --ds-z-modal:50;
+  --ds-z-toast:70;
+
+  /* wire existing theme variables to the token layer (same values) */
+  --background:var(--ds-surface-0);
+  --foreground:var(--ds-text-1);
+  --card:var(--ds-surface-1);
+  --card-foreground:var(--ds-text-1);
+  --popover:var(--ds-surface-2);
+  --popover-foreground:var(--ds-text-1);
+  --primary:var(--ds-brand);
+  --primary-foreground:var(--ds-on-brand);
+  --secondary:var(--ds-surface-4);
+  --muted:var(--ds-surface-1);
+  --muted-foreground:var(--ds-text-2);
+  --accent:var(--ds-surface-3);
+  --border:var(--ds-border);
+  --input:var(--ds-input);
+  --ring:var(--ds-brand);
+  --sidebar:var(--ds-sidebar);
+  --sidebar-accent:var(--ds-sidebar-accent);
+  --sidebar-accent-foreground:var(--ds-brand);
+  --sidebar-border:var(--ds-border);
+  --sidebar-ring:var(--ds-brand);
+  --glass:var(--ds-glass-bg);
+  --glass-border:var(--ds-glass-border);
+  --font-sans:var(--ds-font-sans);
+}
+
+@media (prefers-reduced-motion:reduce){
+  :root{--ds-duration-fast:0ms;--ds-duration-base:0ms;--ds-duration-slow:0ms}
+}

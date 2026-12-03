@@ -138,7 +138,10 @@ async function handleRequest(request: any): Promise<ModuleResult> {
         const feed = await social.feed(query.cursor);
         const posts = [];
         for (const post of feed.posts) { try { if(post.channelId) await spaceAccess(post.channelId); posts.push(post); } catch {} }
-        return {...feed,posts,following:await all('SELECT target_id AS id FROM social_follows WHERE user_id=?',uid)};
+        const ids=posts.map(p=>p.id), marks=ids.map(()=>'?').join(',');
+        const counts=new Map<string,number>(ids.length?(await all(`SELECT post_id,COUNT(*) AS n FROM social_likes WHERE post_id IN (${marks}) GROUP BY post_id`,...ids) as {post_id:string;n:number}[]).map(r=>[r.post_id,r.n]):[]);
+        const liked=new Set<string>(ids.length?(await all(`SELECT post_id FROM social_likes WHERE user_id=? AND post_id IN (${marks})`,uid,...ids) as {post_id:string}[]).map(r=>r.post_id):[]);
+        return {...feed,posts:posts.map(p=>({...p,likes:counts.get(p.id)??0,liked:liked.has(p.id)})),following:await all('SELECT target_id AS id FROM social_follows WHERE user_id=?',uid)};
       }
       const action = parse(socialActionSchema, body);
       if (action.action === 'createPost' && action.channelId) await spaceAccess(action.channelId,true);
@@ -147,12 +150,26 @@ async function handleRequest(request: any): Promise<ModuleResult> {
     }
     if (request.area === 'interactions') {
       const id=parse(z.string().min(1).max(200),query.postId ?? body.postId ?? body.targetId);
-      if (request.method === 'GET') { await postAccess(id); return {comments:await all('SELECT c.*,p.name FROM social_comments c JOIN profiles p ON p.user_id=c.user_id WHERE post_id=? ORDER BY created_at',id)}; }
+      if (request.method === 'GET') {
+        await postAccess(id);
+        const liked=!!(await one('SELECT 1 FROM social_likes WHERE post_id=? AND user_id=?',id,uid));
+        const count=await one<{n:number}>('SELECT COUNT(*) AS n FROM social_likes WHERE post_id=?',id);
+        return {comments:await all('SELECT c.*,p.name FROM social_comments c JOIN profiles p ON p.user_id=c.user_id WHERE post_id=? ORDER BY created_at',id),likes:count?.n??0,liked};
+      }
       if (body.action === 'follow') {
         if (!await one('SELECT 1 FROM profiles WHERE user_id=?',id)) throw new AccountError('Профиль не найден.',404);
         if (body.following) await run('INSERT INTO social_follows(user_id,target_id) VALUES(?,?) ON CONFLICT DO NOTHING',uid,id);
         else await run('DELETE FROM social_follows WHERE user_id=? AND target_id=?',uid,id);
         return {following:!!body.following};
+      }
+      if (body.action === 'like') {
+        await postAccess(id);
+        const current=!!(await one('SELECT 1 FROM social_likes WHERE post_id=? AND user_id=?',id,uid));
+        const liked=typeof body.liked === 'boolean' ? body.liked : !current;
+        if (liked) await run('INSERT INTO social_likes(post_id,user_id,created_at) VALUES(?,?,?) ON CONFLICT DO NOTHING',id,uid,now);
+        else await run('DELETE FROM social_likes WHERE post_id=? AND user_id=?',id,uid);
+        const count=await one<{n:number}>('SELECT COUNT(*) AS n FROM social_likes WHERE post_id=?',id);
+        return {liked,likes:count?.n??0};
       }
       await postAccess(id);
       const commentId=parse(z.string().uuid(),body.id);

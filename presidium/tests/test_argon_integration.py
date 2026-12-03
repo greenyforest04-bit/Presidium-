@@ -65,7 +65,7 @@ async def test_clean_install_and_populated_upgrade_are_preserved(tmp_path):
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT name,bio,revision FROM profiles").fetchone() == ("Original","Preserve me",7)
         assert db.execute("SELECT text FROM social_posts").fetchone()[0] == "Existing publication"
-        assert db.execute("SELECT count(*) FROM product_migrations").fetchone()[0] == 12
+        assert db.execute("SELECT count(*) FROM product_migrations").fetchone()[0] == 13
     conflict = tmp_path / "conflict.sqlite3"
     migrate(conflict, through="0008_social_sync.sql")
     with sqlite3.connect(conflict) as db:
@@ -121,6 +121,24 @@ async def test_social_paid_rights_replay_revisions_comments_and_spaces(product):
     comment={"action":"comment","id":str(uuid4()),"postId":post["id"],"text":"Received in second account"}
     await call(BUYER,"interactions",comment);await call(BUYER,"interactions",comment)
     assert len((await call(SELLER,"interactions",query={"postId":post["id"]}))["comments"])==1
+    like={"action":"like","postId":post["id"]}
+    liked=await call(BUYER,"interactions",like)
+    assert liked["liked"] is True and liked["likes"]==1
+    unliked=await call(BUYER,"interactions",{**like,"liked":False})
+    assert unliked["liked"] is False and unliked["likes"]==0
+    liked=await call(BUYER,"interactions",like)
+    assert liked["liked"] is True and liked["likes"]==1
+    seller_view=await call(SELLER,"interactions",query={"postId":post["id"]})
+    assert seller_view["likes"]==1 and seller_view["liked"] is False
+    feed_post=next(p for p in (await call(SELLER,"social"))["posts"] if p["id"]==post["id"])
+    assert feed_post["likes"]==1 and feed_post["liked"] is False
+    follow={"action":"follow","targetId":SELLER,"following":True}
+    followed=await call(BUYER,"interactions",follow)
+    assert followed["following"] is True
+    assert any(f["id"]==SELLER for f in (await call(BUYER,"social"))["following"])
+    unfollowed=await call(BUYER,"interactions",{**follow,"following":False})
+    assert unfollowed["following"] is False
+    assert not any(f["id"]==SELLER for f in (await call(BUYER,"social"))["following"])
     sid=str(uuid4())
     await call(SELLER,"spaces",{"action":"create","id":sid,"kind":"channel","name":"Private channel","description":"Members only"})
     invite=await call(SELLER,"spaces",{"action":"invite","spaceId":sid})
